@@ -1,19 +1,61 @@
-import { WebSocketServer } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { ChessGame } from "@repo/chess/Game";
 import { ChessAI } from "@repo/chess/ChessAI";
 
 const games: Record<string, ChessGame> = {};
+const roomClients = new Map<string, Set<WebSocket>>();
+const clientRoom = new Map<WebSocket, string>();
+
+const PORT = Number(process.env.PORT || 8080);
+const DEFAULT_ALLOWED_ORIGINS = [
+  "https://chesss.thecabbro.com",
+  "https://chess-ui-cazh.onrender.com",
+  "http://localhost:3000",
+];
+
+const allowedOrigins = (
+  process.env.ALLOWED_ORIGINS
+    ? process.env.ALLOWED_ORIGINS.split(",").map((origin) => origin.trim()).filter(Boolean)
+    : DEFAULT_ALLOWED_ORIGINS
+);
+
+const isAllowedOrigin = (origin?: string) => {
+  // Browsers send Origin; tools like Postman usually don't.
+  if (!origin) return true;
+  return allowedOrigins.includes(origin);
+};
+
+const joinRoom = (ws: WebSocket, roomName: string) => {
+  const prevRoom = clientRoom.get(ws);
+  if (prevRoom && roomClients.has(prevRoom)) {
+    roomClients.get(prevRoom)?.delete(ws);
+  }
+
+  if (!roomClients.has(roomName)) {
+    roomClients.set(roomName, new Set());
+  }
+
+  roomClients.get(roomName)?.add(ws);
+  clientRoom.set(ws, roomName);
+};
+
+const broadcastToRoom = (roomName: string, payload: unknown) => {
+  const serialized = JSON.stringify(payload);
+  const clients = roomClients.get(roomName);
+  if (!clients) return;
+
+  clients.forEach((client) => {
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(serialized);
+    }
+  });
+};
 
 const wss = new WebSocketServer({
-  port: 8080,
+  port: PORT,
   verifyClient: (info, done) => {
     console.log("Incoming WebSocket Origin:", info.origin);
-    const allowedOrigins = [
-      "https://chesss.thecabbro.com",
-      "http://localhost:3000",
-      undefined,
-    ];
-    if (!info.origin || allowedOrigins.includes(info.origin)) done(true);
+    if (isAllowedOrigin(info.origin)) done(true);
     else {
       console.warn("Rejected WS connection from origin:", info.origin);
       done(false, 403, "Forbidden");
@@ -21,11 +63,23 @@ const wss = new WebSocketServer({
   },
 });
 
-console.log("WebSocket server is running on port 8080");
+console.log(`WebSocket server is running on port ${PORT}`);
 
 wss.on("connection", ws => {
   console.log("A new client connected!");
   ws.on("error", console.error);
+
+  ws.on("close", () => {
+    const roomName = clientRoom.get(ws);
+    if (!roomName) return;
+
+    const clients = roomClients.get(roomName);
+    clients?.delete(ws);
+    if (clients && clients.size === 0) {
+      roomClients.delete(roomName);
+    }
+    clientRoom.delete(ws);
+  });
 
   ws.on("message", raw => {
     let data: any;
@@ -45,6 +99,7 @@ wss.on("connection", ws => {
         const playerId = data.playerId || "white";
         const newGame = new ChessGame(playerId);
         games[newGame.state.roomId] = newGame;
+        joinRoom(ws, newGame.state.roomId);
         ws.send(JSON.stringify({
           type: "room_created",
           roomName: newGame.state.roomId,
@@ -65,6 +120,8 @@ wss.on("connection", ws => {
 
         if (!game.state.players.includes(playerId))
           game.state.players.push(playerId);
+
+        joinRoom(ws, roomName);
 
         ws.send(JSON.stringify({
           type: "room_joined",
@@ -100,14 +157,10 @@ wss.on("connection", ws => {
 
         try {
           const result = game.makeMove(from, to, playerId);
-          wss.clients.forEach(client => {
-            if (client.readyState === 1) {
-              client.send(JSON.stringify({
-                type: "move_made",
-                ...result,
-                fromPlayer: playerId,
-              }));
-            }
+          broadcastToRoom(roomName, {
+            type: "move_made",
+            ...result,
+            fromPlayer: playerId,
           });
         } catch (e: any) {
           ws.send(JSON.stringify({ type: "error", message: e.message || "Move failed" }));

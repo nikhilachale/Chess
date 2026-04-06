@@ -1,32 +1,28 @@
 FROM node:22-alpine
 
-# Install build dependencies
-RUN apk add --no-cache libc6-compat
-
+# Set working directory
 WORKDIR /app
 
-# Copy root workspace files
-COPY package*.json ./
-COPY pnpm-lock.yaml ./
-COPY pnpm-workspace.yaml ./
+# Enable corepack and prepare pnpm
+RUN corepack enable && corepack prepare pnpm@9.12.0 --activate
 
-# Install both npm (latest) and pnpm globally
-RUN npm install -g npm@11.6.2 pnpm@9.12.0
+# Copy workspace manifests first for caching
+COPY package*.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/socket/package.json ./apps/socket/
+COPY packages ./packages
 
-# Copy full repo
-COPY . .
-
-# Install dependencies from root to resolve all workspaces
+# Install dependencies
 RUN pnpm install --frozen-lockfile
 
-# Move to socket app
-WORKDIR /app/apps/socket
+# Build websocket app
+COPY apps/socket ./apps/socket
+RUN pnpm --filter socket run build
 
-# Build the TypeScript app
-RUN pnpm run build
+# Runtime env
+ENV NODE_ENV=production
+ENV PORT=8080
 
-# Expose the port the app runs on
 EXPOSE 8080
 
-# Start the app
-CMD ["pnpm", "start"]
+# Start the socket app
+CMD ["pnpm", "--filter", "socket", "start"]

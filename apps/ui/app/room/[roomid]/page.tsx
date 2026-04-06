@@ -83,7 +83,21 @@ export default function RoomPage({ params }: Props) {
 
     if (!socket) {
       setSocketStatus('connecting');
-      const ws = new WebSocket( process.env.NEXT_PUBLIC_WS_URL ||"ws://localhost:8080" );
+      const configuredWsUrl = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8080";
+      let wsUrl = configuredWsUrl;
+
+      try {
+        const parsedUrl = new URL(configuredWsUrl);
+        if (window.location.protocol === "https:" && parsedUrl.protocol === "ws:") {
+          wsUrl = configuredWsUrl.replace(/^ws:/, "wss:");
+        }
+      } catch {
+        alert("Invalid NEXT_PUBLIC_WS_URL configuration. Please check your deployment environment variables.");
+        setSocketStatus('disconnected');
+        return;
+      }
+
+      const ws = new WebSocket(wsUrl);
       // const ws = new WebSocket("ws://3.110.54.252:8080");
 
       ws.onopen = () => {
