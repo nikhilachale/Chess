@@ -402,7 +402,7 @@ export class ChessGame {
     return legal;
   }
 
-  makeMove(from: Move, to: Move, playerId: string) {
+  makeMove(from: Move, to: Move, playerId: string, promotionPieceType?: 'q' | 'r' | 'b' | 'n') {
     if (from.x < 0 || from.x > 7 || from.y < 0 || from.y > 7) throw new Error("Invalid from coordinates");
     if (to.x < 0 || to.x > 7 || to.y < 0 || to.y > 7) throw new Error("Invalid to coordinates");
 
@@ -514,7 +514,8 @@ if (!isLegal) {
       const promotionRow = isWhite ? 0 : 7;
       if (to.x === promotionRow) {
         promotion = true;
-        promotionPiece = isWhite ? "Q" : "q";
+        const pieceType = promotionPieceType?.toLowerCase() || "q";
+        promotionPiece = isWhite ? pieceType.toUpperCase() : pieceType;
         targetRow[to.y] = promotionPiece;
       }
     }

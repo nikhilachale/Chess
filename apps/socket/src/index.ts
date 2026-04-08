@@ -168,6 +168,35 @@ wss.on("connection", ws => {
         break;
       }
 
+      case "promote_pawn": {
+        const { roomName, playerId, from, to, promotionPiece } = data;
+        const game = games[roomName];
+        if (!game)
+          return ws.send(JSON.stringify({ type: "error", message: "Game not found" }));
+        if (!playerId)
+          return ws.send(JSON.stringify({ type: "error", message: "Missing playerId" }));
+        if (!from || !to || !promotionPiece ||
+            from.x < 0 || from.x > 7 || from.y < 0 || from.y > 7 ||
+            to.x < 0 || to.x > 7 || to.y < 0 || to.y > 7)
+          return ws.send(JSON.stringify({ type: "error", message: "Invalid promotion data" }));
+
+        const validPieces = ['q', 'r', 'b', 'n'];
+        if (!validPieces.includes(promotionPiece.toLowerCase()))
+          return ws.send(JSON.stringify({ type: "error", message: "Invalid promotion piece type" }));
+
+        try {
+          const result = game.makeMove(from, to, playerId, promotionPiece.toLowerCase() as 'q' | 'r' | 'b' | 'n');
+          broadcastToRoom(roomName, {
+            type: "move_made",
+            ...result,
+            fromPlayer: playerId,
+          });
+        } catch (e: any) {
+          ws.send(JSON.stringify({ type: "error", message: e.message || "Promotion failed" }));
+        }
+        break;
+      }
+
       case "suggest_move": {
         const { roomName, playerId } = data;
         const game = games[roomName];

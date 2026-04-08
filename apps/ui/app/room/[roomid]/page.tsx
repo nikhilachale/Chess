@@ -3,6 +3,7 @@
 import ChessBoard from "@/app/components/ChessBoard";
 import { useHandleClick } from "@/app/components/handleclick";
 import RoomOptions from "@/app/components/RoomOptions";
+import PromotionModal from "@/app/components/PromotionModal";
 import { useChessStore } from "@/app/store/chessStore";
 import { useEffect, useState, useCallback } from "react";
 
@@ -31,8 +32,6 @@ export default function RoomPage({ params }: Props) {
     setCheck
   } = useChessStore();
 
-  const { handleSquareClick } = useHandleClick();
-  
   // Local state
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [roomChoice, setRoomChoice] = useState<'create' | 'join' | null>(null);
@@ -52,6 +51,44 @@ export default function RoomPage({ params }: Props) {
   }>>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [highlightedSuggestion, setHighlightedSuggestion] = useState<{from: {x: number, y: number}, to: {x: number, y: number}} | null>(null);
+  const [promotionModal, setPromotionModal] = useState<{
+    show: boolean;
+    from: { x: number; y: number };
+    to: { x: number; y: number };
+    isWhite: boolean;
+  }>({ show: false, from: { x: 0, y: 0 }, to: { x: 0, y: 0 }, isWhite: true });
+
+  const { handleSquareClick } = useHandleClick();
+
+  // Custom click handler that intercepts promotions
+  const handleSquareClickWithPromotion = useCallback((row: number, col: number) => {
+    handleSquareClick(row, col, (from, to, isWhite) => {
+      setPromotionModal({
+        show: true,
+        from,
+        to,
+        isWhite
+      });
+    });
+  }, [handleSquareClick]);
+
+  const handlePromotionSelect = useCallback((piece: 'q' | 'r' | 'b' | 'n') => {
+    if (socket && roomName && playerId) {
+      socket.send(JSON.stringify({
+        type: "promote_pawn",
+        roomName,
+        playerId,
+        from: promotionModal.from,
+        to: promotionModal.to,
+        promotionPiece: piece
+      }));
+      setPromotionModal({ show: false, from: { x: 0, y: 0 }, to: { x: 0, y: 0 }, isWhite: true });
+    }
+  }, [socket, roomName, playerId, promotionModal]);
+
+  const handlePromotionCancel = useCallback(() => {
+    setPromotionModal({ show: false, from: { x: 0, y: 0 }, to: { x: 0, y: 0 }, isWhite: true });
+  }, []);
 
   // Helper functions defined before useEffect to avoid exhaustive-deps warning
   const indexToNotation = useCallback((x: number, y: number) => {
@@ -563,10 +600,19 @@ export default function RoomPage({ params }: Props) {
                 
                 {/* Board container */}
                 <div className="relative bg-gradient-to-br from-stone-800/60 to-zinc-900/60 backdrop-blur-xl p-4 md:p-6 rounded-3xl border-2 border-amber-600/30 shadow-2xl">
-                  <ChessBoard 
-                    onSquareClick={handleSquareClick} 
+                  <ChessBoard
+                    onSquareClick={handleSquareClickWithPromotion}
                     highlightedSuggestion={highlightedSuggestion}
                   />
+
+                  {/* Promotion Modal */}
+                  {promotionModal.show && (
+                    <PromotionModal
+                      isWhite={promotionModal.isWhite}
+                      onSelect={handlePromotionSelect}
+                      onCancel={handlePromotionCancel}
+                    />
+                  )}
                 </div>
               </div>
             </div>
