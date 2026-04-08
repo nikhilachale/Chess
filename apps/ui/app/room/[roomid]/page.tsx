@@ -65,6 +65,7 @@ export default function RoomPage({ params }: Props) {
   const [promotionModalOpen, setPromotionModalOpen] = useState(false);
   const [pendingMove, setPendingMove] = useState<PendingMove | null>(null);
   const [selectedPromotionPiece, setSelectedPromotionPiece] = useState<"Q" | "R" | "B" | "N" | "q" | "r" | "b" | "n" | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Helper functions defined before useEffect to avoid exhaustive-deps warning
   const indexToNotation = useCallback((x: number, y: number) => {
@@ -105,7 +106,7 @@ export default function RoomPage({ params }: Props) {
           wsUrl = configuredWsUrl.replace(/^ws:/, "wss:");
         }
       } catch {
-        alert("Invalid NEXT_PUBLIC_WS_URL configuration. Please check your deployment environment variables.");
+        setErrorMessage("Invalid NEXT_PUBLIC_WS_URL configuration. Please check your deployment environment variables.");
         setSocketStatus('disconnected');
         return;
       }
@@ -139,7 +140,7 @@ export default function RoomPage({ params }: Props) {
             setGameStarted(true);
             break;
           case "error":
-            alert(data.message || "An error occurred");
+            setErrorMessage(data.message || "An error occurred");
             setGameStarted(false);
             setShowJoinPopup(false);
             setRoomChoice(null);
@@ -183,7 +184,7 @@ export default function RoomPage({ params }: Props) {
       };
 
       ws.onclose = () => {
-        alert("WebSocket connection closed");
+        setErrorMessage("WebSocket connection closed");
         console.log("WebSocket disconnected");
         setSocket(null);
         setSocketStatus('disconnected');
@@ -423,6 +424,27 @@ export default function RoomPage({ params }: Props) {
           Leave Room
         </button>
       </nav>
+
+      {/* Error message banner */}
+      {errorMessage && (
+        <div className="fixed top-20 left-1/2 right-1/2 transform -translate-x-1/2 z-50">
+          <div className="bg-red-900/90 backdrop-blur-md border-2 border-red-600 rounded-2xl p-4 shadow-2xl max-w-lg mx-auto">
+            <div className="flex items-start gap-3">
+              <div className="text-3xl animate-pulse">⚠️</div>
+              <div className="flex-1">
+                <h3 className="font-bold text-red-200 text-lg mb-1">Error</h3>
+                <p className="text-red-100">{errorMessage}</p>
+                <button
+                  onClick={() => setErrorMessage(null)}
+                  className="mt-2 px-4 py-2 bg-red-700/50 hover:bg-red-700/70 text-red-100 rounded-lg transition-colors font-semibold text-sm"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="relative z-10 p-4 md:p-6 pt-16">
         <div className="max-w-8xl mx-auto">

@@ -28,6 +28,8 @@ interface ChessState {
   selectedPiece: { x: number; y: number } | null;
   lastMove: Move[];
   check: "white" | "black" | null;
+  reconnecting: boolean;
+  reconnectAttempts: number;
 
   setSocket: (socket: WebSocket | null) => void;
   setRoomName: (roomName: string) => void;
@@ -40,6 +42,8 @@ interface ChessState {
   setSelectedPiece: (piece: { x: number; y: number } | null) => void;
   addLastMove: (move: Move) => void;
   setCheck: (check: "white" | "black" | null) => void;
+  setReconnecting: (reconnecting: boolean) => void;
+  setReconnectAttempts: (attempts: number) => void;
 
 //   connectSocket: () => void;
 }
@@ -69,6 +73,8 @@ export const useChessStore = create<ChessState>()(
       selectedPiece: null,
       lastMove: [],
       check: null,
+      reconnecting: false,
+      reconnectAttempts: 0,
 
       setSocket: (socket) => set({ socket }),
       setRoomName: (roomName) => set({ roomName }),
@@ -82,6 +88,8 @@ export const useChessStore = create<ChessState>()(
       addLastMove: (move) =>
         set((state) => ({ lastMove: [...state.lastMove, move].slice(-10) })),
       setCheck: (check) => set({ check }),
+      setReconnecting: (reconnecting) => set({ reconnecting }),
+      setReconnectAttempts: (attempts) => set({ reconnectAttempts: attempts }),
 
     //   connectSocket: () => {
     //     if (get().socket) return; // already connected

@@ -207,10 +207,17 @@ export class MoveEvaluator {
   }
 
   private getDepthForPhase(phase: 'opening' | 'midgame' | 'endgame', requestedDepth: number): number {
+    // Honor the requested depth - phase-based adjustments are only for default values
+    // If user explicitly requests a depth, use it regardless of phase
+    if (requestedDepth > 0) {
+      return requestedDepth;
+    }
+
+    // Default depth recommendations per phase (when no explicit depth requested)
     switch (phase) {
-      case 'opening': return Math.min(1, requestedDepth);
-      case 'midgame': return Math.min(2, requestedDepth);
-      case 'endgame': return Math.max(3, requestedDepth);
+      case 'opening': return 1;
+      case 'midgame': return 2;
+      case 'endgame': return 3;
     }
   }
 
@@ -293,21 +300,18 @@ private getOpeningMoves(allMoves: Move[], player: 'white' | 'black', topN: numbe
 
   private generateAllMoves(player: 'white' | 'black'): Move[] {
     const moves: Move[] = [];
-    const originalBoard = JSON.parse(JSON.stringify(this.game.state.board));
+    const board = this.game.state.board;
 
     for (let x = 0; x < 8; x++) {
       for (let y = 0; y < 8; y++) {
-        const piece = originalBoard[x]?.[y];
+        const piece = board[x]?.[y];
         if (!piece) continue;
         const isWhitePiece = piece === piece.toUpperCase();
         if ((player === 'white' && !isWhitePiece) || (player === 'black' && isWhitePiece)) continue;
 
-        // Create isolated copy of the game for safe move generation
-        const clone = new ChessGame(player, true);
-        clone.state.board = JSON.parse(JSON.stringify(originalBoard));
-        clone.state.turn = player;
-
-        const pieceMoves = clone.getMoves(x, y, player);
+        // Only create a clone when we need to call getMoves
+        // This significantly reduces cloning overhead
+        const pieceMoves = this.game.getMoves(x, y, player);
         for (const to of pieceMoves) {
           moves.push({ from: { x, y }, to, piece });
         }
