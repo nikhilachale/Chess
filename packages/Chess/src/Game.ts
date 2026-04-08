@@ -153,18 +153,34 @@ export class ChessGame {
     // Castling
     const row = isWhite ? 7 : 0;
     if (!this.state.kingMoved[isWhite ? "white" : "black"]) {
-      // king side
+      // Cannot castle if king is currently in check (cannot castle out of check)
+      if (this.isSquareUnderAttack(x, y, isWhite)) {
+        return moves; // No castling allowed if king is in check
+      }
+
+      // King side castling (to y=6)
       if (!this.state.rookMoved[isWhite ? "white" : "black"].right &&
         this.state.board[row]?.[5] === "" &&
         this.state.board[row]?.[6] === "") {
-        moves.push({ x: row, y: 6 });
+        // Cannot castle through check or into check
+        // Check square the king passes through (y=5) and lands on (y=6)
+        if (!this.isSquareUnderAttack(row, 5, isWhite) &&
+            !this.isSquareUnderAttack(row, 6, isWhite)) {
+          moves.push({ x: row, y: 6 });
+        }
       }
-      // queen side
+      // Queen side castling (to y=2)
       if (!this.state.rookMoved[isWhite ? "white" : "black"].left &&
         this.state.board[row]?.[1] === "" &&
         this.state.board[row]?.[2] === "" &&
         this.state.board[row]?.[3] === "") {
-        moves.push({ x: row, y: 2 });
+        // Cannot castle through check or into check
+        // Check square the king passes through (y=3) and lands on (y=2)
+        // Note: y=1 doesn't need to be checked as king doesn't pass through it
+        if (!this.isSquareUnderAttack(row, 3, isWhite) &&
+            !this.isSquareUnderAttack(row, 2, isWhite)) {
+          moves.push({ x: row, y: 2 });
+        }
       }
     }
     return moves;
@@ -203,11 +219,85 @@ export class ChessGame {
   }
 
 
+  /**
+   * Checks if a specific square is under attack by the opponent.
+   * @param x - Row coordinate of the square
+   * @param y - Column coordinate of the square
+   * @param isDefenderWhite - True if checking if white’s square is under attack (by black pieces)
+   * @returns True if the square is under attack
+   */
+  private isSquareUnderAttack(x: number, y: number, isDefenderWhite: boolean): boolean {
+    const board = this.state.board;
+
+    // 1. Pawn attacks
+    const pawnDir = isDefenderWhite ? -1 : 1;
+    const enemyPawn = isDefenderWhite ? "p" : "P";
+    if (board[x + pawnDir]?.[y - 1] === enemyPawn) return true;
+    if (board[x + pawnDir]?.[y + 1] === enemyPawn) return true;
+
+    // 2. Knight attacks
+    const knightMoves: [number, number][] = [
+      [2, 1], [2, -1], [-2, 1], [-2, -1],
+      [1, 2], [1, -2], [-1, 2], [-1, -2],
+    ];
+    const enemyKnight = isDefenderWhite ? "n" : "N";
+    for (const [dx, dy] of knightMoves) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx >= 0 && nx < 8 && ny >= 0 && ny < 8 && board[nx]?.[ny] === enemyKnight) {
+        return true;
+      }
+    }
+
+    // 3. Rook/Queen (straight lines)
+    const rookDirs: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const enemyRook = isDefenderWhite ? "r" : "R";
+    const enemyQueen = isDefenderWhite ? "q" : "Q";
+    for (const [dx, dy] of rookDirs) {
+      let checkX = x, checkY = y;
+      while (true) {
+        checkX += dx; checkY += dy;
+        if (checkX < 0 || checkX > 7 || checkY < 0 || checkY > 7) break;
+        const piece = board[checkX]?.[checkY] ?? null;
+        if (piece === "") continue;
+        if (piece === enemyRook || piece === enemyQueen) return true;
+        break; // blocked
+      }
+    }
+
+    // 4. Bishop/Queen (diagonals)
+    const bishopDirs: [number, number][] = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+    const enemyBishop = isDefenderWhite ? "b" : "B";
+    for (const [dx, dy] of bishopDirs) {
+      let checkX = x, checkY = y;
+      while (true) {
+        checkX += dx; checkY += dy;
+        if (checkX < 0 || checkX > 7 || checkY < 0 || checkY > 7) break;
+        const piece = board[checkX]?.[checkY] ?? null;
+        if (piece === "") continue;
+        if (piece === enemyBishop || piece === enemyQueen) return true;
+        break;
+      }
+    }
+
+    // 5. Enemy King
+    const kingMoves = [-1, 0, 1];
+    const enemyKing = isDefenderWhite ? "k" : "K";
+    for (const dx of kingMoves) {
+      for (const dy of kingMoves) {
+        if (dx === 0 && dy === 0) continue;
+        if (board[x + dx]?.[y + dy] === enemyKing) return true;
+      }
+    }
+
+    return false;
+  }
+
   private isKingInCheck(playerId: string): boolean {
     const board = this.state.board;
     const isWhite = playerId === "white";
 
-    // 1. Find king position
+    // Find king position
     let kingX = -1, kingY = -1;
     for (let i = 0; i < 8; i++) {
       for (let j = 0; j < 8; j++) {
@@ -218,74 +308,8 @@ export class ChessGame {
     }
     if (kingX === -1) return false; // no king found (shouldn’t happen)
 
-    // 2. Pawn attacks
-    const pawnDir = isWhite ? -1 : 1;
-    const enemyPawn = isWhite ? "p" : "P";
-    if (board[kingX + pawnDir]?.[kingY - 1] === enemyPawn) return true;
-    if (board[kingX + pawnDir]?.[kingY + 1] === enemyPawn) return true;
-
-    // 3. Knight attacks
-    const knightMoves = [
-      [2, 1], [2, -1], [-2, 1], [-2, -1],
-      [1, 2], [1, -2], [-1, 2], [-1, -2],
-    ];
-    const enemyKnight = isWhite ? "n" : "N";
-    for (const move of knightMoves) {
-      // Explicit destructure and check bounds
-      if (!Array.isArray(move) || move.length !== 2) continue;
-      const [dx, dy] = move;
-      if (typeof dx !== "number" || typeof dy !== "number") continue;
-      const nx = kingX + dx;
-      const ny = kingY + dy;
-      if (nx >= 0 && nx < 8 && ny >= 0 && ny < 8 && board[nx]?.[ny] === enemyKnight) {
-        return true;
-      }
-    }
-
-    // 4. Rook/Queen (straight lines)
-    const rookDirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-    const enemyRook = isWhite ? "r" : "R";
-    const enemyQueen = isWhite ? "q" : "Q";
-    for (const [dx, dy] of rookDirs) {
-      let x = kingX, y = kingY;
-      while (true) {
-        if (typeof dx !== "number" || typeof dy !== "number") continue;
-        x += dx; y += dy;
-        if (x < 0 || x > 7 || y < 0 || y > 7) break;
-        const piece = board[x]?.[y] ?? null;
-        if (piece === "") continue;
-        if (piece === enemyRook || piece === enemyQueen) return true;
-        break; // blocked
-      }
-    }
-
-    // 5. Bishop/Queen (diagonals)
-    const bishopDirs = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
-    const enemyBishop = isWhite ? "b" : "B";
-    for (const [dx, dy] of bishopDirs) {
-      let x = kingX, y = kingY;
-      while (true) {
-        if (typeof dx !== "number" || typeof dy !== "number") continue;
-        x += dx; y += dy;
-        if (x < 0 || x > 7 || y < 0 || y > 7) break;
-        const piece = board[x]?.[y] ?? null;
-        if (piece === "") continue;
-        if (piece === enemyBishop || piece === enemyQueen) return true;
-        break;
-      }
-    }
-
-    // 6. Enemy King
-    const kingMoves = [-1, 0, 1];
-    const enemyKing = isWhite ? "k" : "K";
-    for (const dx of kingMoves) {
-      for (const dy of kingMoves) {
-        if (dx === 0 && dy === 0) continue;
-        if (board[kingX + dx]?.[kingY + dy] === enemyKing) return true;
-      }
-    }
-
-    return false;
+    // Use the square attack check
+    return this.isSquareUnderAttack(kingX, kingY, isWhite);
   }
 
 
