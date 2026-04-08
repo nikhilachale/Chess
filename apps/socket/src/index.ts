@@ -6,6 +6,27 @@ const games: Record<string, ChessGame> = {};
 const roomClients = new Map<string, Set<WebSocket>>();
 const clientRoom = new Map<WebSocket, string>();
 
+// Track room activity timestamps for cleanup
+const roomLastActivity = new Map<string, number>();
+const ROOM_CLEANUP_TIMEOUT = 5 * 60 * 1000; // 5 minutes in milliseconds
+
+// Clean up inactive rooms periodically
+setInterval(() => {
+  const now = Date.now();
+  for (const [roomName, lastActivity] of roomLastActivity.entries()) {
+    if (now - lastActivity > ROOM_CLEANUP_TIMEOUT) {
+      const clients = roomClients.get(roomName);
+      if (clients && clients.size === 0) {
+        // No clients in inactive room, clean it up
+        console.log(`Cleaning up inactive room: ${roomName}`);
+        delete games[roomName];
+        roomClients.delete(roomName);
+        roomLastActivity.delete(roomName);
+      }
+    }
+  }
+}, 60 * 1000); // Check every minute
+
 const PORT = Number(process.env.PORT || 8080);
 const DEFAULT_ALLOWED_ORIGINS = [
   "https://chesss.thecabbro.com",
@@ -37,6 +58,8 @@ const joinRoom = (ws: WebSocket, roomName: string) => {
 
   roomClients.get(roomName)?.add(ws);
   clientRoom.set(ws, roomName);
+  // Update room activity timestamp
+  roomLastActivity.set(roomName, Date.now());
 };
 
 const broadcastToRoom = (roomName: string, payload: unknown) => {
@@ -97,6 +120,16 @@ wss.on("connection", ws => {
     switch (data.type) {
       case "create_room": {
         const playerId = data.playerId || "white";
+
+        // Validate player identity
+        const validPlayerIds = ["white", "black"];
+        if (!playerId || !validPlayerIds.includes(playerId)) {
+          return ws.send(JSON.stringify({
+            type: "error",
+            message: "Invalid playerId. Must be 'white' or 'black'."
+          }));
+        }
+
         const newGame = new ChessGame(playerId);
         games[newGame.state.roomId] = newGame;
         joinRoom(ws, newGame.state.roomId);
@@ -117,6 +150,23 @@ wss.on("connection", ws => {
           return ws.send(JSON.stringify({ type: "error", message: "Room does not exist" }));
         if (!playerId)
           return ws.send(JSON.stringify({ type: "error", message: "Missing playerId" }));
+
+        // Validate player identity
+        const validPlayerIds = ["white", "black"];
+        if (!validPlayerIds.includes(playerId)) {
+          return ws.send(JSON.stringify({
+            type: "error",
+            message: "Invalid playerId. Must be 'white' or 'black'."
+          }));
+        }
+
+        // Prevent spoofing: check if player ID is already taken
+        if (game.state.players.includes(playerId)) {
+          return ws.send(JSON.stringify({
+            type: "error",
+            message: "This player ID is already in use in this room."
+          }));
+        }
 
         if (!game.state.players.includes(playerId))
           game.state.players.push(playerId);
@@ -144,7 +194,7 @@ wss.on("connection", ws => {
       }
 
       case "make_move": {
-        const { roomName, playerId, from, to } = data;
+        const { roomName, playerId, from, to, promotionPiece } = data;
         const game = games[roomName];
         if (!game)
           return ws.send(JSON.stringify({ type: "error", message: "Game not found" }));
@@ -155,8 +205,53 @@ wss.on("connection", ws => {
             to.x < 0 || to.x > 7 || to.y < 0 || to.y > 7)
           return ws.send(JSON.stringify({ type: "error", message: "Invalid move coordinates" }));
 
+        // Validate promotion piece if provided
+        if (promotionPiece) {
+          const validPromotions = playerId === "white" ? ["Q", "R", "B", "N"] : ["q", "r", "b", "n"];
+          if (!validPromotions.includes(promotionPiece)) {
+            return ws.send(JSON.stringify({
+              type: "error",
+              message: "Invalid promotion piece. Must be one of: " + validPromotions.join(", ")
+            }));
+          }
+        }
+
+        // Authoritative move validation before executing
+        if (game.state.turn !== playerId) {
+          return ws.send(JSON.stringify({
+            type: "error",
+            message: "Not your turn",
+            currentTurn: game.state.turn
+          }));
+        }
+
+        const piece = game.state.board[from.x]?.[from.y];
+        if (!piece) {
+          return ws.send(JSON.stringify({ type: "error", message: "No piece at source position" }));
+        }
+
+        // Check if piece belongs to the player
+        const isWhitePiece = piece === piece.toUpperCase();
+        const isWhitePlayer = playerId === "white";
+        if (isWhitePiece !== isWhitePlayer) {
+          return ws.send(JSON.stringify({ type: "error", message: "Cannot move opponent's piece" }));
+        }
+
+        // Validate move is legal
+        const legalMoves = game.getMoves(from.x, from.y, playerId);
+        const isLegalMove = legalMoves.some(m => m.x === to.x && m.y === to.y);
+        if (!isLegalMove) {
+          return ws.send(JSON.stringify({
+            type: "error",
+            message: "Illegal move",
+            availableMoves: legalMoves
+          }));
+        }
+
         try {
-          const result = game.makeMove(from, to, playerId);
+          const result = game.makeMove(from, to, playerId, promotionPiece);
+          // Update room activity timestamp on move
+          roomLastActivity.set(roomName, Date.now());
           broadcastToRoom(roomName, {
             type: "move_made",
             ...result,

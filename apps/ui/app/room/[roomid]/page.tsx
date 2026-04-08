@@ -1,7 +1,7 @@
 "use client";
 
 import ChessBoard from "@/app/components/ChessBoard";
-import { useHandleClick } from "@/app/components/handleclick";
+import { useHandleClick, type PendingMove } from "@/app/components/handleclick";
 import RoomOptions from "@/app/components/RoomOptions";
 import { useChessStore } from "@/app/store/chessStore";
 import { useEffect, useState, useCallback } from "react";
@@ -32,6 +32,16 @@ export default function RoomPage({ params }: Props) {
   } = useChessStore();
 
   const { handleSquareClick } = useHandleClick();
+
+  const handleSquareClickWithPromotion = (row: number, col: number) => {
+    const moveInfo = handleSquareClick(row, col);
+
+    if (moveInfo && moveInfo.isPromotion) {
+      setPendingMove(moveInfo);
+      setPromotionModalOpen(true);
+      setSelectedPromotionPiece(null);
+    }
+  };
   
   // Local state
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -52,6 +62,10 @@ export default function RoomPage({ params }: Props) {
   }>>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [highlightedSuggestion, setHighlightedSuggestion] = useState<{from: {x: number, y: number}, to: {x: number, y: number}} | null>(null);
+  const [promotionModalOpen, setPromotionModalOpen] = useState(false);
+  const [pendingMove, setPendingMove] = useState<PendingMove | null>(null);
+  const [selectedPromotionPiece, setSelectedPromotionPiece] = useState<"Q" | "R" | "B" | "N" | "q" | "r" | "b" | "n" | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Helper functions defined before useEffect to avoid exhaustive-deps warning
   const indexToNotation = useCallback((x: number, y: number) => {
@@ -92,7 +106,7 @@ export default function RoomPage({ params }: Props) {
           wsUrl = configuredWsUrl.replace(/^ws:/, "wss:");
         }
       } catch {
-        alert("Invalid NEXT_PUBLIC_WS_URL configuration. Please check your deployment environment variables.");
+        setErrorMessage("Invalid NEXT_PUBLIC_WS_URL configuration. Please check your deployment environment variables.");
         setSocketStatus('disconnected');
         return;
       }
@@ -126,7 +140,7 @@ export default function RoomPage({ params }: Props) {
             setGameStarted(true);
             break;
           case "error":
-            alert(data.message || "An error occurred");
+            setErrorMessage(data.message || "An error occurred");
             setGameStarted(false);
             setShowJoinPopup(false);
             setRoomChoice(null);
@@ -170,7 +184,7 @@ export default function RoomPage({ params }: Props) {
       };
 
       ws.onclose = () => {
-        alert("WebSocket connection closed");
+        setErrorMessage("WebSocket connection closed");
         console.log("WebSocket disconnected");
         setSocket(null);
         setSocketStatus('disconnected');
@@ -209,6 +223,38 @@ export default function RoomPage({ params }: Props) {
     setShowSuggestions(false);
     setMoveSuggestions([]);
     setHighlightedSuggestion(null);
+  };
+
+  // Handle promotion piece selection
+  const handlePromotionSelection = (piece: "Q" | "R" | "B" | "N") => {
+    setSelectedPromotionPiece(piece);
+
+    // Auto-submit after selection
+    const promotionPiece = playerId === "white" ? piece : piece.toLowerCase();
+    if (pendingMove && socket) {
+      socket.send(JSON.stringify({
+        type: "make_move",
+        roomName,
+        playerId,
+        from: pendingMove.from,
+        to: pendingMove.to,
+        promotionPiece
+      }));
+    }
+
+    // Close modal
+    setPromotionModalOpen(false);
+    setPendingMove(null);
+    setSelectedPromotionPiece(null);
+  };
+
+  // Cancel promotion modal
+  const handleCancelPromotion = () => {
+    setPromotionModalOpen(false);
+    setPendingMove(null);
+    setSelectedPromotionPiece(null);
+    setSelectedPiece(null);
+    setCanMove([]);
   };
 
   const panelClass =
@@ -378,6 +424,27 @@ export default function RoomPage({ params }: Props) {
           Leave Room
         </button>
       </nav>
+
+      {/* Error message banner */}
+      {errorMessage && (
+        <div className="fixed top-20 left-1/2 right-1/2 transform -translate-x-1/2 z-50">
+          <div className="bg-red-900/90 backdrop-blur-md border-2 border-red-600 rounded-2xl p-4 shadow-2xl max-w-lg mx-auto">
+            <div className="flex items-start gap-3">
+              <div className="text-3xl animate-pulse">⚠️</div>
+              <div className="flex-1">
+                <h3 className="font-bold text-red-200 text-lg mb-1">Error</h3>
+                <p className="text-red-100">{errorMessage}</p>
+                <button
+                  onClick={() => setErrorMessage(null)}
+                  className="mt-2 px-4 py-2 bg-red-700/50 hover:bg-red-700/70 text-red-100 rounded-lg transition-colors font-semibold text-sm"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="relative z-10 p-4 md:p-6 pt-16">
         <div className="max-w-8xl mx-auto">
@@ -563,8 +630,8 @@ export default function RoomPage({ params }: Props) {
                 
                 {/* Board container */}
                 <div className="relative bg-gradient-to-br from-stone-800/60 to-zinc-900/60 backdrop-blur-xl p-4 md:p-6 rounded-3xl border-2 border-amber-600/30 shadow-2xl">
-                  <ChessBoard 
-                    onSquareClick={handleSquareClick} 
+                  <ChessBoard
+                    onSquareClick={handleSquareClickWithPromotion}
                     highlightedSuggestion={highlightedSuggestion}
                   />
                 </div>
@@ -573,6 +640,60 @@ export default function RoomPage({ params }: Props) {
           </div>
         </div>
       </div>
+
+      {/* Promotion Modal */}
+      {promotionModalOpen && (
+        <div className="fixed inset-0 bg-zinc-950/90 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-gradient-to-br from-stone-900 to-zinc-900 rounded-3xl p-8 border-2 border-amber-600/40 shadow-2xl max-w-md w-full">
+            <div className="text-center space-y-6">
+              <div className="flex items-center justify-center gap-3 mb-4">
+                <div className="text-5xl">♟</div>
+                <h2 className="text-2xl font-bold text-amber-100">Pawn Promotion</h2>
+              </div>
+              <p className="text-stone-400 text-sm">Choose a piece to promote your pawn to:</p>
+
+              <div className="grid grid-cols-4 gap-3">
+                {["Q", "R", "B", "N"].map((piece) => {
+                  const isSelected = selectedPromotionPiece === piece;
+                  const pieceColors: Record<string, { bg: string; text: string }> = {
+                    Q: { bg: "bg-gradient-to-br from-amber-500 to-yellow-500", text: "text-zinc-900" },
+                    R: { bg: "bg-gradient-to-br from-stone-600 to-stone-700", text: "text-amber-100" },
+                    B: { bg: "bg-gradient-to-br from-purple-600 to-indigo-600", text: "text-white" },
+                    N: { bg: "bg-gradient-to-br from-emerald-600 to-teal-600", text: "text-white" }
+                  };
+
+                  return (
+                    <button
+                      key={piece}
+                      onClick={() => handlePromotionSelection(piece as "Q" | "R" | "B" | "N")}
+                      className={`
+                        ${pieceColors[piece].bg} ${pieceColors[piece].text}
+                        rounded-2xl p-6 transition-all duration-200
+                        hover:scale-110 hover:shadow-2xl
+                        ${isSelected ? 'ring-4 ring-amber-400 scale-105' : 'hover:ring-2 hover:ring-amber-400/50'}
+                      `}
+                    >
+                      <div className="text-5xl font-bold">{piece}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex gap-3">
+                <button
+                  onClick={handleCancelPromotion}
+                  className="flex-1 px-6 py-3 bg-stone-800/60 text-stone-300 rounded-xl hover:bg-stone-700/80 transition-colors font-semibold"
+                >
+                  Cancel
+                </button>
+                <div className="flex-1 text-stone-500 text-sm italic flex items-center justify-center">
+                  Default: Queen
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
