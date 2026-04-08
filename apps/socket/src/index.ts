@@ -144,7 +144,7 @@ wss.on("connection", ws => {
       }
 
       case "make_move": {
-        const { roomName, playerId, from, to } = data;
+        const { roomName, playerId, from, to, promotionPiece } = data;
         const game = games[roomName];
         if (!game)
           return ws.send(JSON.stringify({ type: "error", message: "Game not found" }));
@@ -155,8 +155,51 @@ wss.on("connection", ws => {
             to.x < 0 || to.x > 7 || to.y < 0 || to.y > 7)
           return ws.send(JSON.stringify({ type: "error", message: "Invalid move coordinates" }));
 
+        // Validate promotion piece if provided
+        if (promotionPiece) {
+          const validPromotions = playerId === "white" ? ["Q", "R", "B", "N"] : ["q", "r", "b", "n"];
+          if (!validPromotions.includes(promotionPiece)) {
+            return ws.send(JSON.stringify({
+              type: "error",
+              message: "Invalid promotion piece. Must be one of: " + validPromotions.join(", ")
+            }));
+          }
+        }
+
+        // Authoritative move validation before executing
+        if (game.state.turn !== playerId) {
+          return ws.send(JSON.stringify({
+            type: "error",
+            message: "Not your turn",
+            currentTurn: game.state.turn
+          }));
+        }
+
+        const piece = game.state.board[from.x]?.[from.y];
+        if (!piece) {
+          return ws.send(JSON.stringify({ type: "error", message: "No piece at source position" }));
+        }
+
+        // Check if piece belongs to the player
+        const isWhitePiece = piece === piece.toUpperCase();
+        const isWhitePlayer = playerId === "white";
+        if (isWhitePiece !== isWhitePlayer) {
+          return ws.send(JSON.stringify({ type: "error", message: "Cannot move opponent's piece" }));
+        }
+
+        // Validate move is legal
+        const legalMoves = game.getMoves(from.x, from.y, playerId);
+        const isLegalMove = legalMoves.some(m => m.x === to.x && m.y === to.y);
+        if (!isLegalMove) {
+          return ws.send(JSON.stringify({
+            type: "error",
+            message: "Illegal move",
+            availableMoves: legalMoves
+          }));
+        }
+
         try {
-          const result = game.makeMove(from, to, playerId);
+          const result = game.makeMove(from, to, playerId, promotionPiece);
           broadcastToRoom(roomName, {
             type: "move_made",
             ...result,

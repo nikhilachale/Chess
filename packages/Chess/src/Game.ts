@@ -138,6 +138,11 @@ export class ChessGame {
 
   private movesOfKing(x: number, y: number, isWhite: boolean): Move[] {
     const moves: Move[] = [];
+    const playerId = isWhite ? "white" : "black";
+
+    // King cannot castle if currently in check
+    const kingInCheck = this.isKingInCheck(playerId);
+
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
         if (dx === 0 && dy === 0) continue;
@@ -145,29 +150,113 @@ export class ChessGame {
         if (nx < 0 || nx > 7 || ny < 0 || ny > 7) continue;
         const piece = this.state.board[nx]?.[ny];
         if (piece === "" || (isWhite && blackPieces.includes(piece ?? "")) || (!isWhite && whitePieces.includes(piece ?? ""))) {
+          // Don't include castling squares in normal king moves
+          if (Math.abs(dx) === 2) continue;
           moves.push({ x: nx, y: ny });
         }
       }
     }
 
-    // Castling
+    // Castling - only if king is not in check
     const row = isWhite ? 7 : 0;
-    if (!this.state.kingMoved[isWhite ? "white" : "black"]) {
+    if (!kingInCheck && !this.state.kingMoved[isWhite ? "white" : "black"]) {
       // king side
       if (!this.state.rookMoved[isWhite ? "white" : "black"].right &&
         this.state.board[row]?.[5] === "" &&
         this.state.board[row]?.[6] === "") {
-        moves.push({ x: row, y: 6 });
+        // Check if king passes through or into check
+        if (!this.isSquareUnderAttack(row, 5, playerId) && !this.isSquareUnderAttack(row, 6, playerId)) {
+          moves.push({ x: row, y: 6 });
+        }
       }
       // queen side
       if (!this.state.rookMoved[isWhite ? "white" : "black"].left &&
         this.state.board[row]?.[1] === "" &&
         this.state.board[row]?.[2] === "" &&
         this.state.board[row]?.[3] === "") {
-        moves.push({ x: row, y: 2 });
+        // Check if king passes through or into check (squares to pass over: y=2, y=3)
+        if (!this.isSquareUnderAttack(row, 2, playerId) && !this.isSquareUnderAttack(row, 3, playerId)) {
+          moves.push({ x: row, y: 2 });
+        }
       }
     }
     return moves;
+  }
+
+  // Helper method to check if a square is under attack by opponent pieces
+  private isSquareUnderAttack(row: number, col: number, playerDefending: string): boolean {
+    const isWhite = playerDefending === "white";
+    const board = this.state.board;
+
+    // Check if any opponent piece can attack this square
+    // We check from the perspective of the opponent trying to attack this square
+
+    // Pawn attacks (pawns attack diagonally forward)
+    const pawnDir = isWhite ? 1 : -1; // Opponent pawn attack direction
+    const opponentPawn = isWhite ? "p" : "P";
+    if (board[row + pawnDir]?.[col - 1] === opponentPawn) return true;
+    if (board[row + pawnDir]?.[col + 1] === opponentPawn) return true;
+
+    // Knight attacks
+    const knightMoves = [
+      [2, 1], [2, -1], [-2, 1], [-2, -1],
+      [1, 2], [1, -2], [-1, 2], [-1, -2],
+    ];
+    const opponentKnight = isWhite ? "n" : "N";
+    for (const [dx, dy] of knightMoves) {
+      const nx = row + dx, ny = col + dy;
+      if (nx >= 0 && nx < 8 && ny >= 0 && ny < 8 && board[nx]?.[ny] === opponentKnight) {
+        return true;
+      }
+    }
+
+    // King attacks (adjacent squares)
+    const opponentKing = isWhite ? "k" : "K";
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = row + dx, ny = col + dy;
+        if (nx >= 0 && nx < 8 && ny >= 0 && ny < 8 && board[nx]?.[ny] === opponentKing) {
+          return true;
+        }
+      }
+    }
+
+    // Sliding piece attacks (rook/queen: straight lines, bishop/queen: diagonals)
+    const straightDirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const diagonalDirs = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+
+    const opponentRook = isWhite ? "r" : "R";
+    const opponentQueen = isWhite ? "q" : "Q";
+    const opponentBishop = isWhite ? "b" : "B";
+
+    // Check straight lines (rook/queen)
+    for (const [dx, dy] of straightDirs) {
+      let nx = row, ny = col;
+      while (true) {
+        nx += dx; ny += dy;
+        if (nx < 0 || nx > 7 || ny < 0 || ny > 7) break;
+        const piece = board[nx]?.[ny];
+        if (piece === "") continue;
+        if (piece === opponentRook || piece === opponentQueen) return true;
+        break; // Blocked by another piece
+      }
+    }
+
+    // Check diagonals (bishop/queen)
+    for (const [dx, dy] of diagonalDirs) {
+      let nx = row, ny = col;
+      while (true) {
+        nx += dx; ny += dy;
+        if (nx < 0 || nx > 7 || ny < 0 || ny > 7) break;
+        const piece = board[nx]?.[ny];
+        if (piece === "") continue;
+        if (piece === opponentBishop || piece === opponentQueen) return true;
+        break; // Blocked by another piece
+      }
+    }
+
+    return false;
   }
 
   private movesOfPawn(x: number, y: number, isWhite: boolean): Move[] {
@@ -325,12 +414,21 @@ export class ChessGame {
     return true; // No moves + not in check
   }
 
+  private isSquareLight(row: number, col: number): boolean {
+    // A square is light if (row + col) is even
+    return (row + col) % 2 === 0;
+  }
+
   private isInsufficientMaterial(): boolean {
   const pieces: string[] = [];
-  for (let row of this.state.board) {
-    for (let cell of row) {
+  const piecePositions: Array<{ piece: string; row: number; col: number }> = [];
+
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      const cell = this.state.board[row]?.[col];
       if (cell !== "" && cell.toLowerCase() !== "k") {
         pieces.push(cell);
+        piecePositions.push({ piece: cell, row, col });
       }
     }
   }
@@ -343,8 +441,9 @@ export class ChessGame {
   if (pieces.length === 2) {
     const [p1, p2] = pieces.map(p => p.toLowerCase());
     if (p1 === "b" && p2 === "b") {
-      // Need to check bishop colors, but basic case = same color bishops
-      return true;
+      // Check if bishops are on same color squares
+      const [pos1, pos2] = piecePositions;
+      return this.isSquareLight(pos1.row, pos1.col) === this.isSquareLight(pos2.row, pos2.col);
     }
   }
 
@@ -402,7 +501,7 @@ export class ChessGame {
     return legal;
   }
 
-  makeMove(from: Move, to: Move, playerId: string) {
+  makeMove(from: Move, to: Move, playerId: string, promotionPiece?: string) {
     if (from.x < 0 || from.x > 7 || from.y < 0 || from.y > 7) throw new Error("Invalid from coordinates");
     if (to.x < 0 || to.x > 7 || to.y < 0 || to.y > 7) throw new Error("Invalid to coordinates");
 
@@ -514,7 +613,11 @@ if (!isLegal) {
       const promotionRow = isWhite ? 0 : 7;
       if (to.x === promotionRow) {
         promotion = true;
-        promotionPiece = isWhite ? "Q" : "q";
+        // Use provided promotion piece, default to Queen if not specified
+        const validPromotions = isWhite ? ["Q", "R", "B", "N"] : ["q", "r", "b", "n"];
+        promotionPiece = promotionPiece && validPromotions.includes(promotionPiece)
+          ? promotionPiece
+          : (isWhite ? "Q" : "q");
         targetRow[to.y] = promotionPiece;
       }
     }
